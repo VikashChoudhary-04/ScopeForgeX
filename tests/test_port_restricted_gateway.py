@@ -288,3 +288,130 @@ def test_unauthorized_port_preserves_policy() -> None:
 
     assert restricted.port_policy.allowed_ports == (80, 443)
     connect.assert_not_called()
+
+
+def test_missing_gateway_policy_is_propagated() -> None:
+    """A missing inner policy is replaced with the explicit allowlist."""
+    gateway = TCPExecutionGateway(
+        authorization=make_authorization(
+            "example.com",
+            "192.0.2.0/24",
+        ),
+    )
+    policy = TCPPortPolicy((443,))
+
+    with patch.object(PinnedTCPTransport, "connect") as connect:
+        restricted = PortRestrictedTCPGateway(
+            gateway=gateway,
+            port_policy=policy,
+        )
+
+    assert gateway.port_policy is None
+    assert restricted.gateway is not gateway
+    assert restricted.gateway.port_policy is policy
+    assert restricted.gateway.authorization is gateway.authorization
+    assert restricted.gateway.timeout == gateway.timeout
+    connect.assert_not_called()
+
+
+def test_matching_gateway_policy_is_reused() -> None:
+    """Matching policies preserve the existing gateway instance."""
+    policy = TCPPortPolicy((80, 443))
+    gateway = TCPExecutionGateway(
+        authorization=make_authorization(
+            "example.com",
+            "192.0.2.0/24",
+        ),
+        port_policy=policy,
+    )
+
+    with patch.object(PinnedTCPTransport, "connect") as connect:
+        restricted = PortRestrictedTCPGateway(
+            gateway=gateway,
+            port_policy=policy,
+        )
+
+    assert restricted.gateway is gateway
+    assert restricted.gateway.port_policy is policy
+    connect.assert_not_called()
+
+
+def test_equal_gateway_policy_is_accepted() -> None:
+    """Equivalent independently created policies are compatible."""
+    inner_policy = TCPPortPolicy((80, 443))
+    outer_policy = TCPPortPolicy((80, 443))
+    gateway = TCPExecutionGateway(
+        authorization=make_authorization(
+            "example.com",
+            "192.0.2.0/24",
+        ),
+        port_policy=inner_policy,
+    )
+
+    restricted = PortRestrictedTCPGateway(
+        gateway=gateway,
+        port_policy=outer_policy,
+    )
+
+    assert restricted.gateway is gateway
+    assert restricted.gateway.port_policy is inner_policy
+
+
+@pytest.mark.parametrize(
+    ("inner_ports", "outer_ports"),
+    [
+        ((443,), (80, 443)),
+        ((80, 443), (443,)),
+        ((80,), (443,)),
+        ((80, 443), (443, 80)),
+    ],
+)
+def test_conflicting_gateway_policies_rejected(
+    inner_ports: tuple[int, ...],
+    outer_ports: tuple[int, ...],
+) -> None:
+    """Different policies must never silently broaden scope."""
+    gateway = TCPExecutionGateway(
+        authorization=make_authorization(
+            "example.com",
+            "192.0.2.0/24",
+        ),
+        port_policy=TCPPortPolicy(inner_ports),
+    )
+
+    with patch.object(PinnedTCPTransport, "connect") as connect:
+        with pytest.raises(
+            AuthorizationError,
+            match="conflicting TCP destination-port policies",
+        ):
+            PortRestrictedTCPGateway(
+                gateway=gateway,
+                port_policy=TCPPortPolicy(outer_ports),
+            )
+
+    assert gateway.port_policy is not None
+    assert gateway.port_policy.allowed_ports == inner_ports
+    connect.assert_not_called()
+
+
+def test_propagated_policy_rejects_unlisted_port() -> None:
+    """The inner gateway independently enforces the propagated policy."""
+    restricted = make_gateway(443)
+    binding = make_binding(port=80)
+
+    with patch.object(PinnedTCPTransport, "connect") as connect:
+        with pytest.raises(AuthorizationError, match="port"):
+            restricted.gateway.connect(binding)
+
+    connect.assert_not_called()
+
+
+def test_propagated_policy_allows_listed_port() -> None:
+    """The inner gateway can execute an explicitly authorized binding."""
+    restricted = make_gateway(443)
+    binding = make_binding()
+
+    with patch.object(PinnedTCPTransport, "connect") as connect:
+        restricted.gateway.connect(binding)
+
+    connect.assert_called_once_with(binding)
