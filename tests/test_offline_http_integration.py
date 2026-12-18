@@ -321,29 +321,56 @@ def test_full_workflow_avoids_system_dns_and_real_sockets() -> None:
 
 
 def test_provenance_is_revalidated_before_tcp_delegation() -> None:
-    """The real provenance gateway must validate before TCP delegation."""
+    """Real provenance validation must precede mocked TCP execution."""
     coordinator = make_coordinator()
+    original_validate = ProvenanceHTTPGateway.validate
+    events: list[str] = []
+
+    def validation_spy(
+        gateway: ProvenanceHTTPGateway,
+        plan: object,
+        resolution: object,
+    ) -> object:
+        """Observe validation while preserving its real behavior."""
+        events.append("validate")
+        return original_validate(
+            gateway,
+            plan=plan,  # type: ignore[arg-type]
+            resolution=resolution,  # type: ignore[arg-type]
+        )
+
+    def tcp_spy(*args: object, **kwargs: object) -> None:
+        """Record TCP delegation without opening a socket."""
+        events.append("tcp")
 
     with (
         patch.object(
             ProvenanceHTTPGateway,
             "validate",
             autospec=True,
-            wraps=None,
+            side_effect=validation_spy,
         ) as validate,
         patch.object(
             TCPExecutionGateway,
             "connect",
             autospec=True,
+            side_effect=tcp_spy,
         ) as connect,
+        patch(
+            "socket.socket",
+            side_effect=AssertionError("unexpected TCP socket"),
+        ) as socket,
     ):
-        # Mocking validate here observes the gateway's validation
-        # boundary; the underlying TCP execution remains mocked.
         result = coordinator.execute("https://example.com/")
 
     validate.assert_called_once_with(
         coordinator.gateway,
-        result.plan,
-        result.resolution,
+        plan=result.plan,
+        resolution=result.resolution,
     )
-    connect.assert_called_once()
+    connect.assert_called_once_with(
+        coordinator.gateway.gateway.tcp_gateway,
+        result.plan.binding,
+    )
+    assert events == ["validate", "tcp"]
+    socket.assert_not_called()
