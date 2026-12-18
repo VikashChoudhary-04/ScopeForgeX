@@ -1,6 +1,7 @@
 
 """Tests for the ScopeForgeX command-line interface."""
 
+import shutil
 import subprocess
 import sys
 
@@ -63,9 +64,31 @@ def test_cli_rejects_unknown_arguments(
 
 
 def test_installed_cli_version() -> None:
-    """The installed executable reports the package version."""
+    """The Python module reports the package version."""
     result = subprocess.run(
         [sys.executable, "-m", "scopeforgex.cli", "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+
+    assert result.returncode == 0
+    assert result.stdout.strip() == f"ScopeForgeX {__version__}"
+    assert result.stderr == ""
+
+
+def test_installed_console_script() -> None:
+    """The installed console-script executable works correctly."""
+    executable = shutil.which("scopeforgex")
+
+    assert executable is not None, (
+        "The scopeforgex executable was not found. "
+        "Install the package with pip install -e '.[dev]'."
+    )
+
+    result = subprocess.run(
+        [executable, "--version"],
         capture_output=True,
         text=True,
         check=False,
