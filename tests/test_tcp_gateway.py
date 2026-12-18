@@ -10,10 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from scopeforgex.authorization import (
-    AssessmentAuthorization,
-    AuthorizationError,
-)
+from scopeforgex.authorization import AssessmentAuthorization, AuthorizationError
 from scopeforgex.connection_binding import ConnectionBinding
 from scopeforgex.port_policy import TCPPortPolicy
 from scopeforgex.tcp_gateway import TCPExecutionGateway
