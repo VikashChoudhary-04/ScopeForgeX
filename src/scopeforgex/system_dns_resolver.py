@@ -13,6 +13,7 @@ involve external network traffic and disclose queried hostnames.
 
 import socket
 from dataclasses import dataclass
+from ipaddress import ip_address
 
 from scopeforgex.authorization import AuthorizationError
 
@@ -80,7 +81,32 @@ class SystemDNSResolver:
 
             address = sockaddr[0]
 
-            if address in seen:
+            if not isinstance(address, str):
+                raise AuthorizationError(
+                    "system DNS returned a non-string IP address"
+                )
+
+            try:
+                parsed = ip_address(address)
+            except ValueError as exc:
+                raise AuthorizationError(
+                    "system DNS returned an invalid IP address"
+                ) from exc
+
+            if (
+                family == socket.AF_INET
+                and parsed.version != 4
+            ) or (
+                family == socket.AF_INET6
+                and parsed.version != 6
+            ):
+                raise AuthorizationError(
+                    "system DNS returned an address-family mismatch"
+                )
+
+            canonical = str(parsed)
+
+            if canonical in seen:
                 continue
 
             if len(addresses) >= self.max_addresses:
@@ -88,8 +114,8 @@ class SystemDNSResolver:
                     "system DNS answer count exceeds configured limit"
                 )
 
-            seen.add(address)
-            addresses.append(address)
+            seen.add(canonical)
+            addresses.append(canonical)
 
         if not addresses:
             raise AuthorizationError(
