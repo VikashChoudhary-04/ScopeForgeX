@@ -111,19 +111,67 @@ def test_ipv4_host_with_custom_port() -> None:
     )
 
 
-def test_ipv6_transition_preserves_safe_behavior() -> None:
-    """Permit either safe rejection or correct IPv6 serialization.
+@pytest.mark.parametrize(
+    ("hostname", "expected_host"),
+    [
+        ("2001:db8::10", "[2001:db8::10]"),
+        ("2001:0db8:0:0:0:0:0:10", "[2001:db8::10]"),
+        ("::1", "[::1]"),
+        ("::", "[::]"),
+        ("2001:db8::abcd", "[2001:db8::abcd]"),
+    ],
+)
+def test_ipv6_host_serialization(
+    hostname: str,
+    expected_host: str,
+) -> None:
+    """Valid IPv6 literals must serialize with brackets."""
+    request = build(hostname=hostname)
 
-    This transitional test allows the production IPv6 fix to be
-    committed separately without breaking the existing CI suite.
-    """
-    try:
-        request = build(hostname="2001:db8::10")
-    except AuthorizationError:
-        return
-
-    assert b"Host: [2001:db8::10]\r\n" in request
+    assert f"Host: {expected_host}\r\n".encode("ascii") in request
     assert request.count(b"\r\n\r\n") == 1
+
+
+@pytest.mark.parametrize(
+    ("port", "expected"),
+    [
+        (80, b"Host: [2001:db8::10]\r\n"),
+        (443, b"Host: [2001:db8::10]\r\n"),
+        (8080, b"Host: [2001:db8::10]:8080\r\n"),
+        (8443, b"Host: [2001:db8::10]:8443\r\n"),
+    ],
+)
+def test_ipv6_host_port_format(
+    port: int,
+    expected: bytes,
+) -> None:
+    """IPv6 literals use bracketed Host syntax with optional port."""
+    assert expected in build(
+        hostname="2001:db8::10",
+        port=port,
+    )
+
+
+@pytest.mark.parametrize(
+    "hostname",
+    [
+        "2001:db8::gggg",
+        "2001:db8:::10",
+        "2001:db8::10:",
+        "2001:db8::10:443",
+        "2001:db8::10%eth0",
+        "fe80::1%1",
+        "::ffff:192.0.2.999",
+        "example.com:443",
+        "[2001:db8::10]",
+    ],
+)
+def test_invalid_ipv6_and_colon_hosts_rejected(
+    hostname: str,
+) -> None:
+    """Malformed IPv6, zone IDs and host-port strings fail closed."""
+    with pytest.raises(AuthorizationError):
+        build(hostname=hostname)
 
 
 @pytest.mark.parametrize(
