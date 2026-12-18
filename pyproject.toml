@@ -28,6 +28,9 @@ classifiers = [
     "Topic :: Security",
 ]
 
+[project.scripts]
+scopeforgex = "scopeforgex.cli:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8,<10",
