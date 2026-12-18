@@ -332,13 +332,27 @@ def test_missing_tcp_port_policy_rejected() -> None:
 
 
 def test_unacknowledged_authorization_rejected() -> None:
-    """Execution requires explicit scope acknowledgement."""
+    """The underlying TCP gateway rejects unacknowledged scope."""
     authorization = make_authorization(
         "example.com",
         acknowledged=False,
     )
 
     with pytest.raises(AuthorizationError, match="acknowledgement"):
+        TCPExecutionGateway(
+            authorization=authorization,
+            port_policy=TCPPortPolicy((443,)),
+        )
+
+
+def test_invalid_tcp_gateway_type_rejected() -> None:
+    """An HTTP gateway requires a valid TCP execution gateway."""
+    authorization = make_authorization(
+        "example.com",
+        "192.0.2.0/24",
+    )
+
+    with pytest.raises(TypeError, match="tcp_gateway"):
         HTTPExecutionGateway(
             authorization=authorization,
             port_policy=TCPPortPolicy((443,)),
