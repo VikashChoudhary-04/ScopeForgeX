@@ -212,3 +212,105 @@ def test_invalid_validation_arguments_rejected() -> None:
             make_config("example.com"),
             None,
         )
+
+
+@pytest.mark.parametrize(
+    ("allowed", "requested"),
+    [
+        ("192.0.2.0/24", "192.0.2.128/25"),
+        ("192.0.2.0/24", "192.0.2.0/24"),
+        ("192.0.2.0/24", "192.0.2.128/26"),
+        ("2001:db8::/32", "2001:db8:1::/48"),
+        ("2001:db8::/32", "2001:db8::/32"),
+    ],
+)
+def test_authorized_network_containment(
+    allowed: str,
+    requested: str,
+) -> None:
+    """Networks entirely inside authorized scope are permitted."""
+    authorization = AssessmentAuthorization(
+        acknowledged=True,
+        allowed_targets=(allowed,),
+    )
+
+    validate_authorization(
+        make_config(requested),
+        authorization,
+    )
+
+
+@pytest.mark.parametrize(
+    ("allowed", "requested"),
+    [
+        ("192.0.2.0/24", "192.0.2.0/23"),
+        ("192.0.2.0/24", "192.0.3.0/24"),
+        ("192.0.2.0/24", "0.0.0.0/0"),
+        ("2001:db8::/32", "2001:db8::/31"),
+        ("2001:db8::/32", "2001:db9::/32"),
+        ("2001:db8::/32", "::/0"),
+    ],
+)
+def test_out_of_scope_networks_rejected(
+    allowed: str,
+    requested: str,
+) -> None:
+    """Broader or unrelated networks must be rejected."""
+    authorization = AssessmentAuthorization(
+        acknowledged=True,
+        allowed_targets=(allowed,),
+    )
+
+    with pytest.raises(AuthorizationError, match="outside"):
+        validate_authorization(
+            make_config(requested),
+            authorization,
+        )
+
+
+@pytest.mark.parametrize(
+    ("allowed", "requested"),
+    [
+        ("192.0.2.0/24", "192.0.2.1/25"),
+        ("2001:db8::/32", "2001:db8::1/48"),
+    ],
+)
+def test_noncanonical_requested_networks_rejected(
+    allowed: str,
+    requested: str,
+) -> None:
+    """Requested CIDRs with host bits set are rejected."""
+    authorization = AssessmentAuthorization(
+        acknowledged=True,
+        allowed_targets=(allowed,),
+    )
+
+    with pytest.raises(AuthorizationError, match="outside"):
+        validate_authorization(
+            make_config(requested),
+            authorization,
+        )
+
+
+@pytest.mark.parametrize(
+    ("allowed", "requested"),
+    [
+        ("192.0.2.0/24", "2001:db8::/32"),
+        ("2001:db8::/32", "192.0.2.0/24"),
+    ],
+)
+def test_cross_family_networks_rejected(
+    allowed: str,
+    requested: str,
+) -> None:
+    """IPv4 authorization never grants IPv6 scope or vice versa."""
+    authorization = AssessmentAuthorization(
+        acknowledged=True,
+        allowed_targets=(allowed,),
+    )
+
+    with pytest.raises(AuthorizationError, match="outside"):
+        validate_authorization(
+            make_config(requested),
+            authorization,
+        )
