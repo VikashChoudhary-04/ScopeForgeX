@@ -22,7 +22,6 @@ from scopeforgex.http_url_policy import (
 )
 from scopeforgex.port_policy import TCPPortPolicy
 
-
 _DEFAULT_MAX_REDIRECTS: Final[int] = 5
 _MAX_REDIRECT_LIMIT: Final[int] = 20
 
