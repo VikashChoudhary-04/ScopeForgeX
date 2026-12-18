@@ -1,8 +1,8 @@
 
 """Explicit authorization and target-scope validation.
 
-This module provides a conservative authorization boundary.
-It does not execute scans or independently prove permission.
+This module validates declared scope without performing DNS
+resolution, network connections, or assessment execution.
 """
 
 from dataclasses import dataclass
@@ -19,19 +19,64 @@ class AuthorizationError(ValueError):
 _MAX_TARGETS: Final[int] = 256
 
 
+def _parse_target(target: str) -> tuple[str, object]:
+    """Classify a target as an IP address, network, or hostname."""
+    if not target or target != target.strip():
+        raise AuthorizationError("target must be nonempty and trimmed")
+
+    if any(character.isspace() for character in target):
+        raise AuthorizationError("target cannot contain whitespace")
+
+    try:
+        return ("ip", ip_address(target))
+    except ValueError:
+        pass
+
+    if "/" in target:
+        try:
+            return ("network", ip_network(target, strict=True))
+        except ValueError as exc:
+            raise AuthorizationError(
+                "invalid or noncanonical IP network"
+            ) from exc
+
+    if ":" in target:
+        raise AuthorizationError("invalid IP address")
+
+    if len(target) > 253:
+        raise AuthorizationError("hostname exceeds maximum length")
+
+    labels = target.split(".")
+
+    if not all(labels):
+        raise AuthorizationError("hostname contains empty labels")
+
+    for label in labels:
+        if len(label) > 63:
+            raise AuthorizationError("hostname label is too long")
+
+        if label.startswith("-") or label.endswith("-"):
+            raise AuthorizationError("invalid hostname label")
+
+        if not all(
+            character.isascii()
+            and (character.isalnum() or character == "-")
+            for character in label
+        ):
+            raise AuthorizationError("invalid hostname character")
+
+    return ("hostname", target.lower())
+
+
 @dataclass(frozen=True, slots=True)
 class AssessmentAuthorization:
-    """Declared authorization for an assessment.
-
-    The operator must explicitly acknowledge authorization and
-    declare the exact permitted targets or IP networks.
-    """
+    """Declared authorization for an assessment."""
 
     acknowledged: bool
     allowed_targets: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        """Validate the authorization declaration."""
+        """Validate the declared authorization scope."""
         if type(self.acknowledged) is not bool:
             raise TypeError("acknowledged must be a boolean")
 
@@ -52,53 +97,43 @@ class AssessmentAuthorization:
             if not isinstance(target, str):
                 raise TypeError("allowed targets must be strings")
 
-            if not target or target != target.strip():
-                raise AuthorizationError(
-                    "allowed targets must be nonempty and trimmed"
-                )
-
-            if any(character.isspace() for character in target):
-                raise AuthorizationError(
-                    "allowed targets cannot contain whitespace"
-                )
+            _parse_target(target)
 
     def permits(self, target: str) -> bool:
-        """Check whether a target fits inside declared scope."""
-        if not isinstance(target, str) or not target:
+        """Check whether a target is inside declared scope."""
+        if not isinstance(target, str):
             return False
 
-        if target != target.strip():
-            return False
-
-        if any(character.isspace() for character in target):
+        try:
+            requested_kind, requested_value = _parse_target(target)
+        except AuthorizationError:
             return False
 
         for allowed in self.allowed_targets:
-            if target == allowed:
-                return True
+            allowed_kind, allowed_value = _parse_target(allowed)
 
-            try:
-                requested_ip = ip_address(target)
-            except ValueError:
-                requested_ip = None
-
-            try:
-                allowed_network = ip_network(allowed, strict=False)
-            except ValueError:
-                continue
-
-            if requested_ip is not None:
-                if requested_ip in allowed_network:
+            if requested_kind == "hostname":
+                if (
+                    allowed_kind == "hostname"
+                    and requested_value == allowed_value
+                ):
                     return True
-                continue
 
-            try:
-                requested_network = ip_network(target, strict=True)
-            except ValueError:
-                continue
+            elif requested_kind == "ip":
+                if (
+                    allowed_kind == "ip"
+                    and requested_value == allowed_value
+                ):
+                    return True
 
-            if requested_network.subnet_of(allowed_network):
-                return True
+                if allowed_kind == "network":
+                    if requested_value in allowed_value:
+                        return True
+
+            elif requested_kind == "network":
+                if allowed_kind == "network":
+                    if requested_value.subnet_of(allowed_value):
+                        return True
 
         return False
 
