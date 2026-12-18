@@ -63,50 +63,49 @@ def authorize_http_url(
     try:
         parsed = urlsplit(url)
 
-        if parsed.scheme not in ("http", "https"):
-            raise AuthorizationError(
-                "only HTTP and HTTPS URLs are supported"
-            )
-
-        if not parsed.netloc or parsed.hostname is None:
-            raise AuthorizationError("URL must contain a hostname")
-
-        if parsed.username is not None or parsed.password is not None:
-            raise AuthorizationError(
-                "URL-embedded credentials are not permitted"
-            )
-
-        if parsed.fragment:
-            raise AuthorizationError(
-                "URL fragments are not permitted"
-            )
-
         hostname = parsed.hostname
-
-        if not hostname.isascii():
-            raise AuthorizationError(
-                "URL hostname must contain only ASCII characters"
-            )
-
-        if "%" in hostname:
-            raise AuthorizationError(
-                "percent-encoded hostnames are not permitted"
-            )
-
-        if not authorization.permits(hostname):
-            raise AuthorizationError(
-                "HTTP destination hostname is outside authorized scope"
-            )
-
         port = parsed.port
-
-        if port is None:
-            port = 443 if parsed.scheme == "https" else 80
 
     except ValueError as exc:
         raise AuthorizationError(
             "invalid HTTP destination URL"
         ) from exc
+
+    if parsed.scheme not in ("http", "https"):
+        raise AuthorizationError(
+            "only HTTP and HTTPS URLs are supported"
+        )
+
+    if not parsed.netloc or hostname is None:
+        raise AuthorizationError("URL must contain a hostname")
+
+    if parsed.username is not None or parsed.password is not None:
+        raise AuthorizationError(
+            "URL-embedded credentials are not permitted"
+        )
+
+    if parsed.fragment:
+        raise AuthorizationError(
+            "URL fragments are not permitted"
+        )
+
+    if not hostname.isascii():
+        raise AuthorizationError(
+            "URL hostname must contain only ASCII characters"
+        )
+
+    if "%" in hostname:
+        raise AuthorizationError(
+            "percent-encoded hostnames are not permitted"
+        )
+
+    if not authorization.permits(hostname):
+        raise AuthorizationError(
+            "HTTP destination hostname is outside authorized scope"
+        )
+
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
 
     port_policy.require(port)
 
