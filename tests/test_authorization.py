@@ -314,3 +314,116 @@ def test_cross_family_networks_rejected(
             make_config(requested),
             authorization,
         )
+
+
+@pytest.mark.parametrize(
+    ("allowed", "requested"),
+    [
+        ("example.com", "EXAMPLE.COM"),
+        ("EXAMPLE.COM", "example.com"),
+        ("Api.Example.Com", "api.example.com"),
+    ],
+)
+def test_hostname_case_insensitive_matching(
+    allowed: str,
+    requested: str,
+) -> None:
+    """Hostname matching is case-insensitive."""
+    authorization = AssessmentAuthorization(
+        acknowledged=True,
+        allowed_targets=(allowed,),
+    )
+
+    validate_authorization(
+        make_config(requested),
+        authorization,
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid_target",
+    [
+        "example..com",
+        ".example.com",
+        "example.com.",
+        "-example.com",
+        "example-.com",
+        "exam_ple.com",
+        "example!.com",
+        "a" * 64 + ".com",
+        "a" * 250 + ".com",
+        "2001:db8::gg",
+        "192.0.2.0/33",
+        "2001:db8::/129",
+        "192.0.2.1/24",
+        "2001:db8::1/32",
+        "192.0.2.0/not-a-mask",
+    ],
+)
+def test_invalid_authorization_target_rejected(
+    invalid_target: str,
+) -> None:
+    """Invalid declared targets cannot enter authorized scope."""
+    with pytest.raises(AuthorizationError):
+        AssessmentAuthorization(
+            acknowledged=True,
+            allowed_targets=(invalid_target,),
+        )
+
+
+@pytest.mark.parametrize(
+    "invalid_target",
+    [
+        "example..com",
+        ".example.com",
+        "example.com.",
+        "-example.com",
+        "example-.com",
+        "exam_ple.com",
+        "example!.com",
+        "2001:db8::gg",
+        "192.0.2.0/33",
+        "2001:db8::/129",
+        "192.0.2.1/24",
+    ],
+)
+def test_invalid_requested_target_rejected(
+    invalid_target: str,
+) -> None:
+    """Malformed requested targets are never permitted."""
+    authorization = AssessmentAuthorization(
+        acknowledged=True,
+        allowed_targets=("example.com", "192.0.2.0/24"),
+    )
+
+    assert authorization.permits(invalid_target) is False
+
+
+def test_hostname_scope_does_not_include_subdomains() -> None:
+    """Authorizing a hostname does not authorize its subdomains."""
+    authorization = AssessmentAuthorization(
+        acknowledged=True,
+        allowed_targets=("example.com",),
+    )
+
+    assert authorization.permits("sub.example.com") is False
+
+
+def test_ipv4_and_ipv6_addresses_do_not_cross_match() -> None:
+    """An IPv4 declaration cannot authorize an IPv6 address."""
+    authorization = AssessmentAuthorization(
+        acknowledged=True,
+        allowed_targets=("192.0.2.10",),
+    )
+
+    assert authorization.permits("2001:db8::10") is False
+
+
+def test_invalid_requested_target_type_rejected() -> None:
+    """Non-string requested targets are rejected without execution."""
+    authorization = AssessmentAuthorization(
+        acknowledged=True,
+        allowed_targets=("example.com",),
+    )
+
+    assert authorization.permits(None) is False  # type: ignore[arg-type]
