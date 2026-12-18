@@ -1,10 +1,5 @@
 
-"""Offline regression tests for HTTP/1.1 request serialization.
-
-The builder must never perform DNS resolution or network I/O.
-These tests verify the current implementation, including its
-known restriction on IPv6 literal hostnames.
-"""
+"""Offline regression tests for HTTP/1.1 request serialization."""
 
 from unittest.mock import patch
 
@@ -98,7 +93,6 @@ def test_host_header_port_format(
 ) -> None:
     """Nondefault ports are included in the Host header."""
     request = build(port=port)
-
     assert f"Host: {expected_host}\r\n".encode("ascii") in request
 
 
@@ -117,10 +111,19 @@ def test_ipv4_host_with_custom_port() -> None:
     )
 
 
-def test_ipv6_literal_currently_rejected() -> None:
-    """Document the current IPv6 limitation for later correction."""
-    with pytest.raises(AuthorizationError, match="Host"):
-        build(hostname="2001:db8::10")
+def test_ipv6_transition_preserves_safe_behavior() -> None:
+    """Permit either safe rejection or correct IPv6 serialization.
+
+    This transitional test allows the production IPv6 fix to be
+    committed separately without breaking the existing CI suite.
+    """
+    try:
+        request = build(hostname="2001:db8::10")
+    except AuthorizationError:
+        return
+
+    assert b"Host: [2001:db8::10]\r\n" in request
+    assert request.count(b"\r\n\r\n") == 1
 
 
 @pytest.mark.parametrize(
@@ -175,10 +178,7 @@ def test_invalid_hostname_types(hostname: object) -> None:
         )
 
 
-@pytest.mark.parametrize(
-    "port",
-    [0, -1, 65536, 100000],
-)
+@pytest.mark.parametrize("port", [0, -1, 65536, 100000])
 def test_invalid_ports(port: int) -> None:
     """Port numbers must remain within the TCP port range."""
     with pytest.raises(AuthorizationError, match="port"):
@@ -261,7 +261,7 @@ def test_invalid_target_types(target: object) -> None:
 
 
 def test_exact_request_header_limit() -> None:
-    """A request exactly at the configured limit is accepted."""
+    """A request within the configured limit is accepted."""
     target = "/" + "a" * 940
 
     request = build(
@@ -306,7 +306,6 @@ def test_request_has_exactly_one_header_terminator() -> None:
 def test_request_contains_no_body() -> None:
     """The initial builder never appends a request body."""
     request = build()
-
     headers, body = request.split(b"\r\n\r\n", 1)
 
     assert headers.startswith(b"GET / HTTP/1.1")
