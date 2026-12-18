@@ -6,8 +6,15 @@ resolution, network connections, or assessment execution.
 """
 
 from dataclasses import dataclass
-from ipaddress import ip_address, ip_network
-from typing import Final
+from ipaddress import (
+    IPv4Address,
+    IPv4Network,
+    IPv6Address,
+    IPv6Network,
+    ip_address,
+    ip_network,
+)
+from typing import Final, TypeAlias
 
 from scopeforgex.config import AssessmentConfig
 
@@ -18,9 +25,13 @@ class AuthorizationError(ValueError):
 
 _MAX_TARGETS: Final[int] = 256
 
+ParsedTarget: TypeAlias = (
+    IPv4Address | IPv6Address | IPv4Network | IPv6Network | str
+)
 
-def _parse_target(target: str) -> tuple[str, object]:
-    """Classify a target as an IP address, network, or hostname."""
+
+def _parse_target(target: str) -> ParsedTarget:
+    """Parse a target as an IP address, network, or hostname."""
     if not target or target != target.strip():
         raise AuthorizationError("target must be nonempty and trimmed")
 
@@ -28,13 +39,13 @@ def _parse_target(target: str) -> tuple[str, object]:
         raise AuthorizationError("target cannot contain whitespace")
 
     try:
-        return ("ip", ip_address(target))
+        return ip_address(target)
     except ValueError:
         pass
 
     if "/" in target:
         try:
-            return ("network", ip_network(target, strict=True))
+            return ip_network(target, strict=True)
         except ValueError as exc:
             raise AuthorizationError(
                 "invalid or noncanonical IP network"
@@ -65,7 +76,7 @@ def _parse_target(target: str) -> tuple[str, object]:
         ):
             raise AuthorizationError("invalid hostname character")
 
-    return ("hostname", target.lower())
+    return target.lower()
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,34 +116,44 @@ class AssessmentAuthorization:
             return False
 
         try:
-            requested_kind, requested_value = _parse_target(target)
+            requested = _parse_target(target)
         except AuthorizationError:
             return False
 
         for allowed in self.allowed_targets:
-            allowed_kind, allowed_value = _parse_target(allowed)
+            permitted = _parse_target(allowed)
 
-            if requested_kind == "hostname":
-                if (
-                    allowed_kind == "hostname"
-                    and requested_value == allowed_value
-                ):
-                    return True
-
-            elif requested_kind == "ip":
-                if (
-                    allowed_kind == "ip"
-                    and requested_value == allowed_value
-                ):
-                    return True
-
-                if allowed_kind == "network":
-                    if requested_value in allowed_value:
+            if isinstance(requested, str):
+                if isinstance(permitted, str):
+                    if requested == permitted:
                         return True
 
-            elif requested_kind == "network":
-                if allowed_kind == "network":
-                    if requested_value.subnet_of(allowed_value):
+            elif isinstance(requested, IPv4Address):
+                if isinstance(permitted, IPv4Address):
+                    if requested == permitted:
+                        return True
+
+                elif isinstance(permitted, IPv4Network):
+                    if requested in permitted:
+                        return True
+
+            elif isinstance(requested, IPv6Address):
+                if isinstance(permitted, IPv6Address):
+                    if requested == permitted:
+                        return True
+
+                elif isinstance(permitted, IPv6Network):
+                    if requested in permitted:
+                        return True
+
+            elif isinstance(requested, IPv4Network):
+                if isinstance(permitted, IPv4Network):
+                    if requested.subnet_of(permitted):
+                        return True
+
+            elif isinstance(requested, IPv6Network):
+                if isinstance(permitted, IPv6Network):
+                    if requested.subnet_of(permitted):
                         return True
 
         return False
