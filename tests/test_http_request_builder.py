@@ -119,6 +119,7 @@ def test_ipv4_host_with_custom_port() -> None:
         ("::1", "[::1]"),
         ("::", "[::]"),
         ("2001:db8::abcd", "[2001:db8::abcd]"),
+        ("2001:db8::10:443", "[2001:db8::10:443]"),
     ],
 )
 def test_ipv6_host_serialization(
@@ -158,7 +159,6 @@ def test_ipv6_host_port_format(
         "2001:db8::gggg",
         "2001:db8:::10",
         "2001:db8::10:",
-        "2001:db8::10:443",
         "2001:db8::10%eth0",
         "fe80::1%1",
         "::ffff:192.0.2.999",
@@ -169,7 +169,7 @@ def test_ipv6_host_port_format(
 def test_invalid_ipv6_and_colon_hosts_rejected(
     hostname: str,
 ) -> None:
-    """Malformed IPv6, zone IDs and host-port strings fail closed."""
+    """Malformed IPv6, zone IDs and non-IP host-port strings fail closed."""
     with pytest.raises(AuthorizationError):
         build(hostname=hostname)
 
