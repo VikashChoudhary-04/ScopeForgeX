@@ -65,6 +65,6 @@ class GuardedTCPTransport:
             )
 
         guard = ScopeGuard(self.authorization)
-        guard.require_ip(binding.address)
+        guard.require_ip(str(binding.address))
 
         self.transport.connect(binding)
