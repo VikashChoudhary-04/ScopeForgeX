@@ -17,7 +17,6 @@ from scopeforgex.port_policy import TCPPortPolicy
 from scopeforgex.tcp_gateway import TCPExecutionGateway
 from scopeforgex.tcp_transport import PinnedTCPTransport
 
-
 AUTHORIZED_PORTS = (1, 22, 80, 443, 8080, 8443, 65535)
 
 
