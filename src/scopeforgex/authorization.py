@@ -63,8 +63,14 @@ class AssessmentAuthorization:
                 )
 
     def permits(self, target: str) -> bool:
-        """Check whether a target matches the declared scope."""
+        """Check whether a target fits inside declared scope."""
         if not isinstance(target, str) or not target:
+            return False
+
+        if target != target.strip():
+            return False
+
+        if any(character.isspace() for character in target):
             return False
 
         for allowed in self.allowed_targets:
@@ -73,11 +79,25 @@ class AssessmentAuthorization:
 
             try:
                 requested_ip = ip_address(target)
+            except ValueError:
+                requested_ip = None
+
+            try:
                 allowed_network = ip_network(allowed, strict=False)
             except ValueError:
                 continue
 
-            if requested_ip in allowed_network:
+            if requested_ip is not None:
+                if requested_ip in allowed_network:
+                    return True
+                continue
+
+            try:
+                requested_network = ip_network(target, strict=True)
+            except ValueError:
+                continue
+
+            if requested_network.subnet_of(allowed_network):
                 return True
 
         return False
