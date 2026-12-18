@@ -1,0 +1,57 @@
+
+[build-system]
+requires = ["setuptools>=77,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scopeforgex"
+version = "0.1.0"
+description = "A modular, evidence-driven cybersecurity assessment automation framework for authorized security testing."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = "MIT"
+keywords = [
+    "cybersecurity",
+    "security-assessment",
+    "penetration-testing",
+    "automation",
+]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.9,<1",
+    "mypy>=1.14,<2",
+    "build>=1,<2",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["scopeforgex*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
