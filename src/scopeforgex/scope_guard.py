@@ -15,11 +15,7 @@ from ipaddress import (
     ip_network,
 )
 
-from scopeforgex.authorization import (
-    AssessmentAuthorization,
-    AuthorizationError,
-)
-
+from scopeforgex.authorization import AssessmentAuthorization, AuthorizationError
 
 IPAddress = IPv4Address | IPv6Address
 IPNetwork = IPv4Network | IPv6Network
