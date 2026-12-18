@@ -8,7 +8,7 @@ Construction performs no network I/O. Calling connect() may open
 a TCP connection after all configured authorization checks pass.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from scopeforgex.authorization import AuthorizationError
 from scopeforgex.connection_binding import ConnectionBinding
@@ -24,7 +24,7 @@ class PortRestrictedTCPGateway:
     port_policy: TCPPortPolicy
 
     def __post_init__(self) -> None:
-        """Validate both required execution dependencies."""
+        """Validate and synchronize execution authorization policies."""
         if not isinstance(self.gateway, TCPExecutionGateway):
             raise TypeError(
                 "gateway must be a TCPExecutionGateway"
@@ -40,8 +40,30 @@ class PortRestrictedTCPGateway:
                 "explicit authorization acknowledgement is required"
             )
 
+        existing_policy = self.gateway.port_policy
+
+        if (
+            existing_policy is not None
+            and existing_policy != self.port_policy
+        ):
+            raise AuthorizationError(
+                "conflicting TCP destination-port policies"
+            )
+
+        if existing_policy is None:
+            configured_gateway = replace(
+                self.gateway,
+                port_policy=self.port_policy,
+            )
+
+            object.__setattr__(
+                self,
+                "gateway",
+                configured_gateway,
+            )
+
     def connect(self, binding: ConnectionBinding) -> None:
-        """Authorize the port before invoking the guarded gateway."""
+        """Enforce port scope before guarded TCP execution."""
         if not isinstance(binding, ConnectionBinding):
             raise TypeError(
                 "binding must be a ConnectionBinding"
