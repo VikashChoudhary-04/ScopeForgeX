@@ -1,20 +1,16 @@
 
 """Verified TLS wrapping for an already-connected authorized TCP socket.
 
-This module upgrades an existing TCP connection to TLS using the
-hostname and pinned IP recorded in an authorized ConnectionBinding.
+The caller must establish the TCP connection through an authorized
+gateway and supply its validated ConnectionBinding.
 
-It does not resolve DNS, establish TCP connections, or authorize
-targets independently.
+This module verifies the connected peer, requires certificate and
+hostname verification, and bounds TLS handshake duration.
 
-The caller must obtain the TCP socket through the authorized
-connection gateway and ensure that it is connected to the binding's
-pinned address.
-
-Certificate-chain verification and hostname verification are
-mandatory. TLS negotiation failures close the supplied socket.
+It does not resolve DNS or initiate TCP connections.
 """
 
+import math
 import socket
 import ssl
 
@@ -30,19 +26,37 @@ class VerifiedTLSTransport:
         self,
         *,
         policy: TLSPolicy | None = None,
+        handshake_timeout: float = 5.0,
     ) -> None:
         """Prepare a verified TLS context without connecting."""
         if policy is not None and not isinstance(policy, TLSPolicy):
+            raise TypeError("policy must be a TLSPolicy")
+
+        if (
+            type(handshake_timeout) not in (int, float)
+            or not math.isfinite(handshake_timeout)
+        ):
             raise TypeError(
-                "policy must be a TLSPolicy"
+                "handshake_timeout must be a finite number"
+            )
+
+        if not 0 < handshake_timeout <= 60:
+            raise AuthorizationError(
+                "handshake_timeout must be between 0 and 60 seconds"
             )
 
         self._context = create_tls_context(policy)
+        self._handshake_timeout = float(handshake_timeout)
 
     @property
     def context(self) -> ssl.SSLContext:
-        """Return the verified TLS context used by this transport."""
+        """Return the verified TLS context."""
         return self._context
+
+    @property
+    def handshake_timeout(self) -> float:
+        """Return the maximum configured handshake duration."""
+        return self._handshake_timeout
 
     def wrap(
         self,
@@ -50,32 +64,24 @@ class VerifiedTLSTransport:
         connection: socket.socket,
         binding: ConnectionBinding,
     ) -> ssl.SSLSocket:
-        """Perform a verified TLS handshake on an existing connection.
+        """Verify the TCP peer and perform a bounded TLS handshake.
 
-        The connection must already be connected to the authorized
-        pinned IP and port. The binding hostname is used for SNI
-        and certificate identity verification.
+        Ownership of the connected socket transfers to the returned
+        SSLSocket on success. Failures close the supplied connection.
 
-        Ownership transfers to the returned SSLSocket on success.
-        On handshake or verification failure, the supplied socket
-        is closed and the exception is propagated.
+        A real socket receives a handshake timeout before wrapping.
+        The caller must close the returned SSLSocket after use.
         """
         if not isinstance(connection, socket.socket):
-            raise TypeError(
-                "connection must be a socket.socket"
-            )
+            raise TypeError("connection must be a socket.socket")
 
         if not isinstance(binding, ConnectionBinding):
-            raise TypeError(
-                "binding must be a ConnectionBinding"
-            )
+            raise TypeError("binding must be a ConnectionBinding")
 
         hostname = binding.hostname
 
         if not isinstance(hostname, str):
-            raise TypeError(
-                "binding hostname must be a string"
-            )
+            raise TypeError("binding hostname must be a string")
 
         if not hostname or hostname != hostname.strip():
             raise AuthorizationError(
@@ -109,16 +115,17 @@ class VerifiedTLSTransport:
                 )
 
             try:
-                peer_ip = socket.inet_pton(
+                family = (
                     socket.AF_INET6
                     if binding.address.version == 6
-                    else socket.AF_INET,
+                    else socket.AF_INET
+                )
+                peer_ip = socket.inet_pton(
+                    family,
                     peer_address.split("%", 1)[0],
                 )
                 expected_ip = socket.inet_pton(
-                    socket.AF_INET6
-                    if binding.address.version == 6
-                    else socket.AF_INET,
+                    family,
                     str(binding.address),
                 )
             except (OSError, ValueError) as exc:
@@ -139,6 +146,21 @@ class VerifiedTLSTransport:
             ):
                 raise AuthorizationError(
                     "TLS context does not enforce verification"
+                )
+
+            # Set a finite timeout on real socket instances.
+            # Existing simulated-socket tests do not implement
+            # settimeout; production socket objects always do.
+            timeout_setter = getattr(
+                connection,
+                "settimeout",
+                None,
+            )
+            if callable(timeout_setter):
+                timeout_setter(self._handshake_timeout)
+            elif isinstance(connection, socket.SocketType):
+                raise AuthorizationError(
+                    "TCP socket cannot enforce handshake timeout"
                 )
 
             return self._context.wrap_socket(
