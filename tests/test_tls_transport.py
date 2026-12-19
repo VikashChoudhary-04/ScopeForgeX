@@ -427,15 +427,22 @@ def test_invalid_connection_type() -> None:
 
 
 def test_invalid_binding_type() -> None:
-    """The transport requires a ConnectionBinding."""
+    """A valid socket with an invalid binding is rejected."""
     context = make_context()
     transport = make_transport(context)
+    connection = FakeSocket()
 
-    with pytest.raises(TypeError, match="binding"):
-        transport.wrap(
-            connection=object(),  # type: ignore[arg-type]
-            binding=None,  # type: ignore[arg-type]
-        )
+    with patch(
+        "scopeforgex.tls_transport.socket.socket",
+        FakeSocket,
+    ):
+        with pytest.raises(TypeError, match="binding"):
+            transport.wrap(
+                connection=connection,  # type: ignore[arg-type]
+                binding=None,  # type: ignore[arg-type]
+            )
+
+    context.wrap_socket.assert_not_called()
 
 
 @pytest.mark.parametrize(
