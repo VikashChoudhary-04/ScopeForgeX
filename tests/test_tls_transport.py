@@ -6,7 +6,6 @@ connections or TLS handshakes are performed.
 """
 
 import ipaddress
-import socket
 import ssl
 from unittest.mock import Mock, patch
 
