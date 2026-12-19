@@ -6,6 +6,7 @@ connections or TLS handshakes are performed.
 """
 
 import ipaddress
+import math
 import ssl
 from unittest.mock import Mock, patch
 
@@ -52,6 +53,39 @@ class FakeSocket:
         """Record socket closure."""
         self.closed = True
         self.close_calls += 1
+
+
+class TimedFakeSocket(FakeSocket):
+    """Simulate a socket supporting timeout configuration."""
+
+    def __init__(
+        self,
+        *,
+        timeout_error: Exception | None = None,
+    ) -> None:
+        super().__init__()
+        self.timeout_error = timeout_error
+        self.timeout_values: list[float] = []
+        self.events: list[str] = []
+
+    def settimeout(self, value: float) -> None:
+        """Record timeout application or simulate failure."""
+        self.events.append("settimeout")
+
+        if self.timeout_error is not None:
+            raise self.timeout_error
+
+        self.timeout_values.append(value)
+
+    def getpeername(self) -> object:
+        """Record the peer verification step."""
+        self.events.append("getpeername")
+        return super().getpeername()
+
+    def close(self) -> None:
+        """Record socket cleanup."""
+        self.events.append("close")
+        super().close()
 
 
 def make_binding(
@@ -585,3 +619,244 @@ def test_context_is_reused_by_transport() -> None:
 
     assert context.wrap_socket.call_count == 2
     assert transport.context is context
+
+
+# Handshake timeout regression tests
+
+
+def test_default_handshake_timeout() -> None:
+    """The default handshake timeout is five seconds."""
+    transport = VerifiedTLSTransport()
+
+    assert transport.handshake_timeout == 5.0
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [0.1, 1, 2.5, 5.0, 30, 60.0],
+)
+def test_valid_handshake_timeout(timeout: float) -> None:
+    """Supported finite timeouts are accepted."""
+    transport = VerifiedTLSTransport(
+        handshake_timeout=timeout,
+    )
+
+    assert transport.handshake_timeout == float(timeout)
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [0, -1, -0.01, 60.01, 61, 1000],
+)
+def test_out_of_range_handshake_timeout(
+    timeout: float,
+) -> None:
+    """Zero, negative and excessive timeouts are rejected."""
+    with pytest.raises(
+        AuthorizationError,
+        match="handshake_timeout",
+    ):
+        VerifiedTLSTransport(
+            handshake_timeout=timeout,
+        )
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [
+        True,
+        False,
+        None,
+        "5",
+        float("nan"),
+        float("inf"),
+        -float("inf"),
+    ],
+)
+def test_invalid_handshake_timeout_type(
+    timeout: object,
+) -> None:
+    """Invalid types and nonfinite values are rejected."""
+    with pytest.raises(
+        TypeError,
+        match="handshake_timeout",
+    ):
+        VerifiedTLSTransport(
+            handshake_timeout=timeout,  # type: ignore[arg-type]
+        )
+
+
+def test_timeout_is_finite() -> None:
+    """The configured timeout cannot be infinite."""
+    transport = VerifiedTLSTransport(
+        handshake_timeout=5.0,
+    )
+
+    assert math.isfinite(transport.handshake_timeout)
+
+
+def test_timeout_applied_before_tls_handshake() -> None:
+    """The timeout is configured before TLS wrapping begins."""
+    connection = TimedFakeSocket()
+    context = make_context()
+    transport = make_transport(context)
+
+    def verify_timeout(*args: object, **kwargs: object) -> object:
+        assert connection.timeout_values == [5.0]
+        assert connection.events == [
+            "getpeername",
+            "settimeout",
+        ]
+        return object()
+
+    context.wrap_socket.side_effect = verify_timeout
+
+    wrap_fake(
+        transport,
+        connection,
+        make_binding(),
+    )
+
+    assert connection.closed is False
+    context.wrap_socket.assert_called_once()
+
+
+def test_custom_timeout_applied_to_socket() -> None:
+    """A configured timeout reaches the underlying socket."""
+    connection = TimedFakeSocket()
+    context = make_context()
+
+    with patch(
+        "scopeforgex.tls_transport.create_tls_context",
+        return_value=context,
+    ):
+        transport = VerifiedTLSTransport(
+            handshake_timeout=12.5,
+        )
+
+    wrap_fake(
+        transport,
+        connection,
+        make_binding(),
+    )
+
+    assert connection.timeout_values == [12.5]
+    assert connection.closed is False
+
+
+def test_timeout_configuration_failure_closes_socket() -> None:
+    """Failure to configure a timeout closes the connection."""
+    connection = TimedFakeSocket(
+        timeout_error=OSError("timeout configuration failed"),
+    )
+    context = make_context()
+
+    with pytest.raises(
+        OSError,
+        match="timeout configuration failed",
+    ):
+        wrap_fake(
+            make_transport(context),
+            connection,
+            make_binding(),
+        )
+
+    assert connection.closed is True
+    assert connection.close_calls == 1
+    context.wrap_socket.assert_not_called()
+
+
+def test_timeout_error_closes_socket() -> None:
+    """A simulated TLS handshake timeout closes the connection."""
+    connection = TimedFakeSocket()
+    context = make_context()
+    context.wrap_socket.side_effect = TimeoutError(
+        "TLS handshake timed out"
+    )
+
+    with pytest.raises(
+        TimeoutError,
+        match="TLS handshake timed out",
+    ):
+        wrap_fake(
+            make_transport(context),
+            connection,
+            make_binding(),
+        )
+
+    assert connection.timeout_values == [5.0]
+    assert connection.closed is True
+
+
+def test_peer_rejection_does_not_apply_timeout() -> None:
+    """Peer authorization fails before timeout configuration."""
+    connection = TimedFakeSocket()
+    connection.peer_address = "198.51.100.10"
+    context = make_context()
+
+    with pytest.raises(AuthorizationError, match="peer"):
+        wrap_fake(
+            make_transport(context),
+            connection,
+            make_binding(),
+        )
+
+    assert connection.timeout_values == []
+    assert connection.closed is True
+    context.wrap_socket.assert_not_called()
+
+
+def test_insecure_context_does_not_apply_timeout() -> None:
+    """TLS security checks precede timeout configuration."""
+    connection = TimedFakeSocket()
+    context = make_context()
+    context.check_hostname = False
+
+    with pytest.raises(
+        AuthorizationError,
+        match="verification",
+    ):
+        wrap_fake(
+            make_transport(context),
+            connection,
+            make_binding(),
+        )
+
+    assert connection.timeout_values == []
+    assert connection.closed is True
+    context.wrap_socket.assert_not_called()
+
+
+def test_timeout_does_not_trigger_dns_resolution() -> None:
+    """Timeout configuration must not initiate DNS resolution."""
+    connection = TimedFakeSocket()
+    context = make_context()
+
+    with patch(
+        "socket.getaddrinfo",
+        side_effect=AssertionError("unexpected DNS"),
+    ) as dns:
+        wrap_fake(
+            make_transport(context),
+            connection,
+            make_binding(),
+        )
+
+    dns.assert_not_called()
+    assert connection.timeout_values == [5.0]
+
+
+def test_timeout_configuration_is_per_connection() -> None:
+    """Each wrapped connection receives its own timeout."""
+    context = make_context()
+    transport = make_transport(context)
+
+    first = TimedFakeSocket()
+    second = TimedFakeSocket()
+
+    wrap_fake(transport, first, make_binding())
+    wrap_fake(transport, second, make_binding())
+
+    assert first.timeout_values == [5.0]
+    assert second.timeout_values == [5.0]
+    assert context.wrap_socket.call_count == 2
